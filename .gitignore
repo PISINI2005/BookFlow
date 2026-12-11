@@ -1,0 +1,26 @@
+# Eclipse / STS workspace
+.metadata/
+
+# Maven build output
+target/
+
+# Java logs
+*.log
+
+# Local databases
+*.db
+*.db-shm
+*.db-wal
+
+# Local application data
+.bookflow/
+data/
+uploads/
+
+# IDE files
+.idea/
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db

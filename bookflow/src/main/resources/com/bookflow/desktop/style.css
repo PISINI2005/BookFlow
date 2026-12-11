@@ -1,0 +1,355 @@
+/* BookFlow desktop theme — dark charcoal with a warm amber accent. */
+
+.root {
+    -fx-font-family: "Segoe UI", "Inter", sans-serif;
+    -fx-background-color: #17191d;
+    -fx-text-fill: #e8e9eb;
+}
+
+/* ---------- Sidebar ---------- */
+
+.sidebar {
+    -fx-background-color: #1f232b;
+    -fx-border-color: #2b3038;
+    -fx-border-width: 0 1 0 0;
+}
+
+.app-title {
+    -fx-font-size: 24px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #f5f6f8;
+}
+
+.app-subtitle {
+    -fx-font-size: 12px;
+    -fx-text-fill: #9aa3ad;
+    -fx-padding: 0 0 18 0;
+}
+
+.nav-button {
+    -fx-background-color: transparent;
+    -fx-text-fill: #c6ccd4;
+    -fx-font-size: 14px;
+    -fx-padding: 10 14 10 14;
+    -fx-background-radius: 8;
+    -fx-cursor: hand;
+}
+
+.nav-button:hover {
+    -fx-background-color: #262b33;
+}
+
+.nav-button:selected {
+    -fx-background-color: #33291a;
+    -fx-text-fill: #f0a935;
+    -fx-font-weight: bold;
+}
+
+.backend-status {
+    -fx-font-size: 12px;
+    -fx-text-fill: #9aa3ad;
+}
+
+.backend-online {
+    -fx-text-fill: #5fc97e;
+}
+
+.backend-offline {
+    -fx-text-fill: #e06c60;
+}
+
+/* ---------- Header / controls ---------- */
+
+.header {
+    -fx-background-color: #17191d;
+    -fx-border-color: #23262c;
+    -fx-border-width: 0 0 1 0;
+}
+
+.header-title {
+    -fx-font-size: 22px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #f5f6f8;
+}
+
+.search-field {
+    -fx-background-color: #262b33;
+    -fx-text-fill: #e8e9eb;
+    -fx-prompt-text-fill: #7d8691;
+    -fx-background-radius: 8;
+    -fx-padding: 8 12 8 12;
+    -fx-border-color: transparent;
+}
+
+.search-field:focused {
+    -fx-border-color: #f0a935;
+    -fx-border-radius: 8;
+}
+
+.sort-box {
+    -fx-background-color: #262b33;
+    -fx-background-radius: 8;
+    -fx-padding: 2 6 2 6;
+}
+
+.sort-box .label {
+    -fx-text-fill: #e8e9eb;
+}
+
+.sort-box .arrow {
+    -fx-background-color: #9aa3ad;
+}
+
+.refresh-button {
+    -fx-background-color: #262b33;
+    -fx-text-fill: #e8e9eb;
+    -fx-background-radius: 8;
+    -fx-padding: 8 14 8 14;
+    -fx-cursor: hand;
+}
+
+.refresh-button:hover {
+    -fx-background-color: #2f353f;
+}
+
+.import-button {
+    -fx-background-color: #f0a935;
+    -fx-text-fill: #1d1608;
+    -fx-font-weight: bold;
+    -fx-background-radius: 8;
+    -fx-padding: 8 16 8 16;
+    -fx-cursor: hand;
+}
+
+.import-button:hover {
+    -fx-background-color: #f7b955;
+}
+
+.import-button:disabled {
+    -fx-opacity: 0.55;
+    -fx-cursor: default;
+}
+
+/* ---------- Book grid / cards ---------- */
+
+.center-area {
+    -fx-background-color: #1b1e24;
+}
+
+.book-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+
+.book-scroll .viewport {
+    -fx-background-color: transparent;
+}
+
+.book-card {
+    -fx-background-color: #23272f;
+    -fx-background-radius: 12;
+    -fx-padding: 14 14 14 14;
+    -fx-border-color: #2e333c;
+    -fx-border-width: 1;
+    -fx-border-radius: 12;
+}
+
+.book-card:hover {
+    -fx-border-color: #454c59;
+}
+
+.book-card.selected {
+    -fx-border-color: #f0a935;
+    -fx-border-width: 2;
+}
+
+.book-cover {
+    -fx-background-color: linear-gradient(to bottom right, #3a2f1c, #23272f);
+    -fx-background-radius: 8;
+}
+
+.cover-initial {
+    -fx-font-size: 42px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #f0a935;
+}
+
+.book-title {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #f0f1f3;
+}
+
+.book-meta {
+    -fx-font-size: 12px;
+    -fx-text-fill: #9aa3ad;
+}
+
+.book-progress {
+    -fx-accent: #f0a935;
+}
+
+.book-progress .bar {
+    -fx-background-radius: 4;
+}
+
+.book-progress .track {
+    -fx-background-color: #30363f;
+    -fx-background-radius: 4;
+}
+
+.empty-label {
+    -fx-font-size: 14px;
+    -fx-text-fill: #9aa3ad;
+    -fx-padding: 40 0 0 0;
+}
+
+/* ---------- Placeholder sections ---------- */
+
+.placeholder-title {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #f5f6f8;
+}
+
+.placeholder-message {
+    -fx-font-size: 13px;
+    -fx-text-fill: #9aa3ad;
+}
+
+/* ---------- Status bar ---------- */
+
+.status-bar {
+    -fx-background-color: #1f232b;
+    -fx-border-color: #2b3038;
+    -fx-border-width: 1 0 0 0;
+}
+
+.selected-label {
+    -fx-font-size: 13px;
+    -fx-text-fill: #e8e9eb;
+}
+
+.status-label {
+    -fx-font-size: 12px;
+    -fx-text-fill: #9aa3ad;
+}
+
+.open-button {
+    -fx-background-color: #f0a935;
+    -fx-text-fill: #1d1608;
+    -fx-font-weight: bold;
+    -fx-background-radius: 8;
+    -fx-padding: 7 18 7 18;
+    -fx-cursor: hand;
+}
+
+.open-button:hover {
+    -fx-background-color: #f7b955;
+}
+
+.open-button:disabled {
+    -fx-background-color: #262b33;
+    -fx-text-fill: #7d8691;
+    -fx-cursor: default;
+}
+
+/* ---------- PDF reader ---------- */
+
+.reader-toolbar {
+    -fx-background-color: #1f232b;
+    -fx-border-color: #2b3038;
+    -fx-border-width: 0 0 1 0;
+}
+
+.reader-title {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #f5f6f8;
+}
+
+.reader-back {
+    -fx-background-color: #f0a935;
+    -fx-text-fill: #1d1608;
+    -fx-font-weight: bold;
+    -fx-background-radius: 8;
+    -fx-padding: 8 14 8 14;
+    -fx-cursor: hand;
+}
+
+.reader-back:hover {
+    -fx-background-color: #f7b955;
+}
+
+.reader-button {
+    -fx-background-color: #262b33;
+    -fx-text-fill: #e8e9eb;
+    -fx-background-radius: 8;
+    -fx-padding: 7 12 7 12;
+    -fx-cursor: hand;
+}
+
+.reader-button:hover {
+    -fx-background-color: #2f353f;
+}
+
+.reader-button:disabled {
+    -fx-opacity: 0.45;
+    -fx-cursor: default;
+}
+
+.reader-toggle {
+    -fx-background-color: #262b33;
+    -fx-text-fill: #e8e9eb;
+    -fx-background-radius: 8;
+    -fx-padding: 7 12 7 12;
+    -fx-cursor: hand;
+}
+
+.reader-toggle:selected {
+    -fx-background-color: #33291a;
+    -fx-text-fill: #f0a935;
+    -fx-font-weight: bold;
+}
+
+.page-field {
+    -fx-background-color: #262b33;
+    -fx-text-fill: #e8e9eb;
+    -fx-background-radius: 6;
+    -fx-padding: 6 4 6 4;
+    -fx-border-color: transparent;
+}
+
+.page-field:focused {
+    -fx-border-color: #f0a935;
+    -fx-border-radius: 6;
+}
+
+.page-total {
+    -fx-font-size: 13px;
+    -fx-text-fill: #9aa3ad;
+}
+
+.zoom-label {
+    -fx-font-size: 13px;
+    -fx-text-fill: #c6ccd4;
+}
+
+.reader-area {
+    -fx-background-color: #14161a;
+}
+
+.reader-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+
+.reader-scroll .viewport {
+    -fx-background-color: transparent;
+}
+
+.reader-message {
+    -fx-font-size: 15px;
+    -fx-text-fill: #9aa3ad;
+    -fx-text-alignment: center;
+}
