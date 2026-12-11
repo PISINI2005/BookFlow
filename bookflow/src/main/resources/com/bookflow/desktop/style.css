@@ -353,3 +353,36 @@
     -fx-text-fill: #9aa3ad;
     -fx-text-alignment: center;
 }
+
+/* ---------- Reader bookmarks panel ---------- */
+
+.reader-bookmarks-panel {
+    -fx-background-color: #1f232b;
+    -fx-border-color: #2b3038;
+    -fx-border-width: 0 0 0 1;
+}
+
+.reader-panel-title {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #f5f6f8;
+}
+
+.bookmark-row {
+    -fx-background-color: #262b33;
+    -fx-text-fill: #e8e9eb;
+    -fx-background-radius: 8;
+    -fx-padding: 8 12 8 12;
+    -fx-cursor: hand;
+    -fx-alignment: center-left;
+}
+
+.bookmark-row:hover {
+    -fx-background-color: #2f353f;
+}
+
+.bookmark-row.selected {
+    -fx-background-color: #33291a;
+    -fx-text-fill: #f0a935;
+    -fx-font-weight: bold;
+}

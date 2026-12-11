@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -218,12 +219,91 @@ class BookApiIntegrationTest {
     }
 
     // ------------------------------------------------------------------
+    // Bookmarks
+    // ------------------------------------------------------------------
+
+    @Test
+    void createListAndDeleteBookmark() throws Exception {
+        long bookId = uploadAndGetId(createPdfBytes("Bookmarkable"), "bookmarkable.pdf");
+
+        MvcResult created = mockMvc.perform(post("/api/books/{id}/bookmarks", bookId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pageNumber\":1}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.bookId").value(bookId))
+                .andExpect(jsonPath("$.pageNumber").value(1))
+                .andExpect(jsonPath("$.createdAt").isNotEmpty())
+                .andReturn();
+        long bookmarkId = new ObjectMapper().readTree(created.getResponse().getContentAsString())
+                .get("id").asLong();
+
+        mockMvc.perform(get("/api/books/{id}/bookmarks", bookId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(bookmarkId))
+                .andExpect(jsonPath("$[0].pageNumber").value(1));
+
+        mockMvc.perform(delete("/api/books/{bookId}/bookmarks/{bookmarkId}", bookId, bookmarkId))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/books/{id}/bookmarks", bookId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void duplicateBookmarkRejectedWith400() throws Exception {
+        long bookId = uploadAndGetId(createPdfBytes("Dupe"), "dupe.pdf");
+
+        mockMvc.perform(post("/api/books/{id}/bookmarks", bookId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pageNumber\":1}"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/books/{id}/bookmarks", bookId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pageNumber\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void bookmarkBeyondPageCountRejectedWith400() throws Exception {
+        long bookId = uploadAndGetId(createPdfBytes("Short"), "short.pdf");
+
+        mockMvc.perform(post("/api/books/{id}/bookmarks", bookId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pageNumber\":99}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void bookmarkForUnknownBookReturns404() throws Exception {
+        mockMvc.perform(post("/api/books/{id}/bookmarks", 999999L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pageNumber\":1}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+
+        mockMvc.perform(get("/api/books/{id}/bookmarks", 999999L))
+                .andExpect(status().isNotFound());
+    }
+
+    // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
 
     private ResultActions upload(byte[] pdfBytes, String fileName) throws Exception {
         var filePart = new MockMultipartFile("file", fileName, "application/pdf", pdfBytes);
         return mockMvc.perform(multipart("/api/books").file(filePart));
+    }
+
+    /** Uploads a PDF and returns the new book's id. */
+    private long uploadAndGetId(byte[] pdfBytes, String fileName) throws Exception {
+        MvcResult result = upload(pdfBytes, fileName)
+                .andExpect(status().isCreated())
+                .andReturn();
+        return extractId(result);
     }
 
     private long extractId(MvcResult result) throws Exception {

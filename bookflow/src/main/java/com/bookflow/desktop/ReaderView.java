@@ -4,7 +4,9 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.IOException;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,8 +17,10 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.PDFRenderer;
 
+import javafx.animation.AnimationTimer;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
+import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
@@ -38,7 +42,12 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.effect.DropShadow;
+import javafx.scene.canvas.Canvas;
+import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
+import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.LinearGradient;
+import javafx.scene.paint.Stop;
 
 /**
  * In-window PDF reader: downloads the PDF through the backend API,
@@ -73,11 +82,20 @@ public class ReaderView extends BorderPane {
     private final Button zoomInButton = new Button("+");
     private final Label zoomLabel = new Label("100%");
     private final ToggleButton twoPageToggle = new ToggleButton("Two pages");
+    private final ToggleButton bookmarkToggle = new ToggleButton("Bookmark");
     private final ProgressIndicator busyIndicator = new ProgressIndicator();
+
+    // Bookmarks panel
+    private final VBox bookmarkRowsBox = new VBox(6);
+    private final Label bookmarksEmptyLabel = new Label(
+            "No bookmarks yet.\nUse the Bookmark button to save this page.");
+    private final List<BookmarkInfo> bookmarks = new ArrayList<>();
 
     // Page area
     private final HBox pagesBox = new HBox(16);
-    private final ScrollPane scrollPane = new ScrollPane(pagesBox);
+    private final ScrollPane scrollPane = new ScrollPane();
+    /** Overlay the page-curl animation is drawn on (same size/origin as pagesBox). */
+    private final Canvas curlCanvas = new Canvas();
     private final Label centerMessage = new Label();
     private final Label statusLabel = new Label();
 
@@ -94,6 +112,12 @@ public class ReaderView extends BorderPane {
     private Task<?> currentTask;
     private int renderSequence;
     private int loadSequence;
+
+    // Page-curl animation state
+    private AnimationTimer curlTimer;
+    private long curlStartNanos;
+    private PendingCurl activeCurl;
+    private boolean curlAnimating;
 
     private final List<ImageView> pageViews = new ArrayList<>();
     private final Map<String, Image> imageCache = new LinkedHashMap<>(16, 0.75f, true) {
@@ -113,7 +137,12 @@ public class ReaderView extends BorderPane {
         });
 
         setTop(buildToolbar());
-        setCenter(buildPageArea());
+
+        StackPane pageArea = buildPageArea();
+        HBox centerRow = new HBox(pageArea, buildBookmarksPanel());
+        HBox.setHgrow(pageArea, Priority.ALWAYS);
+        setCenter(centerRow);
+
         setBottom(buildStatusBar());
 
         setFocusTraversable(true);
@@ -127,6 +156,7 @@ public class ReaderView extends BorderPane {
 
     /** Opens a book: downloads it via the API and renders its first page(s). */
     public void openBook(BookInfo bookToOpen) {
+        finishCurlAnimation();
         this.book = bookToOpen;
         this.currentPage = 0;
         this.zoomFactor = 1.0;
@@ -138,6 +168,9 @@ public class ReaderView extends BorderPane {
         totalPagesLabel.setText("/ –");
         updateZoomLabel();
         clearPages();
+        bookmarks.clear();
+        renderBookmarkRows();
+        bookmarkToggle.setSelected(false);
         setCenterMessage("Loading \"" + bookToOpen.title() + "\"…");
         setStatus("Downloading from BookFlow backend…");
         updateNavButtons();
@@ -171,6 +204,7 @@ public class ReaderView extends BorderPane {
             setCenterMessage(null);
             setStatus("Loaded " + totalPages + " page(s).");
             showPage(0);
+            fetchBookmarks();
         });
         loadTask.setOnFailed(event -> {
             busyIndicator.setVisible(false);
@@ -189,6 +223,7 @@ public class ReaderView extends BorderPane {
 
     /** Closes the current PDF document. Called when returning to the library. */
     public void closeCurrentBook() {
+        finishCurlAnimation();
         loadSequence++;
         renderSequence++;
         if (currentTask != null) {
@@ -200,6 +235,9 @@ public class ReaderView extends BorderPane {
         totalPages = 0;
         currentPage = 0;
         clearPages();
+        bookmarks.clear();
+        renderBookmarkRows();
+        bookmarkToggle.setSelected(false);
         setCenterMessage(null);
         titleLabel.setText("");
         pageField.setText("–");
@@ -262,12 +300,15 @@ public class ReaderView extends BorderPane {
             }
         });
 
+        bookmarkToggle.getStyleClass().add("reader-toggle");
+        bookmarkToggle.setOnAction(event -> toggleBookmarkForCurrentPage());
+
         busyIndicator.setPrefSize(20, 20);
         busyIndicator.setVisible(false);
 
         HBox toolbar = new HBox(10, backButton, titleLabel, previousButton, pageField,
                 totalPagesLabel, nextButton, zoomOutButton, zoomLabel, zoomInButton,
-                fitButton, twoPageToggle, busyIndicator);
+                fitButton, twoPageToggle, bookmarkToggle, busyIndicator);
         toolbar.setAlignment(Pos.CENTER_LEFT);
         toolbar.setPadding(new Insets(12, 20, 12, 20));
         toolbar.getStyleClass().add("reader-toolbar");
@@ -278,6 +319,14 @@ public class ReaderView extends BorderPane {
     private StackPane buildPageArea() {
         pagesBox.setAlignment(Pos.TOP_CENTER);
         pagesBox.setPadding(new Insets(24, 16, 24, 16));
+
+        // The destination pages live in pagesBox; the curling page is drawn
+        // on curlCanvas directly on top of them (same origin and size).
+        StackPane contentStack = new StackPane(pagesBox, curlCanvas);
+        contentStack.setAlignment(Pos.TOP_LEFT);
+        curlCanvas.widthProperty().bind(pagesBox.widthProperty());
+        curlCanvas.heightProperty().bind(pagesBox.heightProperty());
+        scrollPane.setContent(contentStack);
 
         scrollPane.setFitToWidth(true);
         scrollPane.getStyleClass().add("reader-scroll");
@@ -291,6 +340,27 @@ public class ReaderView extends BorderPane {
         StackPane area = new StackPane(scrollPane, centerMessage);
         area.getStyleClass().add("reader-area");
         return area;
+    }
+
+    private VBox buildBookmarksPanel() {
+        Label heading = new Label("Bookmarks");
+        heading.getStyleClass().add("reader-panel-title");
+
+        bookmarksEmptyLabel.getStyleClass().add("book-meta");
+        bookmarksEmptyLabel.setWrapText(true);
+
+        bookmarkRowsBox.setPadding(new Insets(4, 2, 4, 2));
+
+        ScrollPane rowsScroll = new ScrollPane(bookmarkRowsBox);
+        rowsScroll.setFitToWidth(true);
+        rowsScroll.getStyleClass().add("reader-scroll");
+        VBox.setVgrow(rowsScroll, Priority.ALWAYS);
+
+        VBox panel = new VBox(10, heading, rowsScroll, bookmarksEmptyLabel);
+        panel.setPrefWidth(232);
+        panel.setPadding(new Insets(14, 12, 14, 12));
+        panel.getStyleClass().add("reader-bookmarks-panel");
+        return panel;
     }
 
     private HBox buildStatusBar() {
@@ -327,10 +397,20 @@ public class ReaderView extends BorderPane {
         if (document == null || totalPages <= 0) {
             return;
         }
+        // Rapid navigation: snap any running curl to its finished state
+        // (the destination page is already displayed underneath) so
+        // animations can never overlap.
+        if (curlAnimating) {
+            finishCurlAnimation();
+        }
         int start = Math.max(0, Math.min(startPage, totalPages - 1));
         if (twoPageMode) {
             start -= start % 2;
         }
+        int previousPage = currentPage;
+        CurlDirection direction = start > currentPage ? CurlDirection.NEXT
+                : start < currentPage ? CurlDirection.PREV : null;
+        PendingCurl pendingCurl = direction == null ? null : captureTurningPage(direction);
         currentPage = start;
 
         int dpi = effectiveDpi();
@@ -366,11 +446,17 @@ public class ReaderView extends BorderPane {
             busyIndicator.setVisible(false);
             if (sequence == renderSequence) {
                 displayPages(renderTask.getValue());
+                if (pendingCurl != null) {
+                    startCurlAnimation(pendingCurl);
+                }
             }
         });
         renderTask.setOnFailed(event -> {
             busyIndicator.setVisible(false);
             if (sequence == renderSequence) {
+                currentPage = previousPage;
+                updatePageField();
+                updateNavButtons();
                 setStatus("Could not render page: " + rootMessage(renderTask.getException()));
             }
         });
@@ -409,8 +495,216 @@ public class ReaderView extends BorderPane {
         updateFitWidths();
         updatePageField();
         updateNavButtons();
+        updateBookmarkToggle();
+        renderBookmarkRows();
         setStatus("Page " + (currentPage + 1) + " of " + totalPages
                 + (twoPageMode && currentPage + 1 < totalPages ? "–" + (currentPage + 2) : ""));
+    }
+
+    // ------------------------------------------------------------------
+    // Page-curl animation
+    //
+    // The destination page(s) are displayed normally in pagesBox. On top
+    // of them, an AnimationTimer redraws the *previous* page onto
+    // curlCanvas every frame: the page is sliced into thin vertical
+    // strips, and each strip is repositioned by a cylindrical curl model
+    // (flat page -> wraps around a cylinder at the crease -> folded back
+    // over the flat region showing its shaded back side). A soft shadow
+    // gradient on the destination page sells the lift-off-the-page feel.
+    // ------------------------------------------------------------------
+
+    private enum CurlDirection { NEXT, PREV }
+
+    private record PageRect(double x, double y, double width, double height) {
+    }
+
+    private record PendingCurl(Image image, PageRect rect, CurlDirection direction) {
+    }
+
+    private static final double CURL_DURATION_MS = 550;
+
+    /** Snapshots the page that is about to turn (image + on-screen rect) before it is replaced. */
+    private PendingCurl captureTurningPage(CurlDirection direction) {
+        if (pageViews.isEmpty()) {
+            return null;
+        }
+        // Forward in two-page mode turns the right page; everything else
+        // turns the first visible page (the only page, or the left one
+        // when going backward in two-page mode).
+        ImageView turningView = direction == CurlDirection.NEXT && twoPageMode && pageViews.size() > 1
+                ? pageViews.get(1)
+                : pageViews.get(0);
+        if (turningView.getImage() == null) {
+            return null;
+        }
+        Bounds bounds = turningView.getBoundsInParent();
+        PageRect rect = new PageRect(bounds.getMinX(), bounds.getMinY(), bounds.getWidth(), bounds.getHeight());
+        return new PendingCurl(turningView.getImage(), rect, direction);
+    }
+
+    private void startCurlAnimation(PendingCurl pending) {
+        if (pending == null || pending.image() == null || pending.rect().width() <= 0) {
+            return;
+        }
+        activeCurl = pending;
+        curlAnimating = true;
+        drawCurlFrame(pending, 0);
+
+        if (curlTimer == null) {
+            curlTimer = new AnimationTimer() {
+                @Override
+                public void handle(long now) {
+                    if (activeCurl == null) {
+                        stop();
+                        return;
+                    }
+                    double progress = (now - curlStartNanos) / 1_000_000.0 / CURL_DURATION_MS;
+                    if (progress >= 1.0) {
+                        drawCurlFrame(activeCurl, 1.0);
+                        finishCurlAnimation();
+                    } else {
+                        drawCurlFrame(activeCurl, progress);
+                    }
+                }
+            };
+        }
+        curlStartNanos = System.nanoTime();
+        curlTimer.start();
+    }
+
+    /** Stops the animation and clears the overlay, leaving the destination page fully visible. */
+    private void finishCurlAnimation() {
+        if (curlTimer != null) {
+            curlTimer.stop();
+        }
+        curlAnimating = false;
+        activeCurl = null;
+        GraphicsContext gc = curlCanvas.getGraphicsContext2D();
+        gc.clearRect(0, 0, curlCanvas.getWidth(), curlCanvas.getHeight());
+    }
+
+    private void drawCurlFrame(PendingCurl curl, double rawProgress) {
+        PageRect rect = curl.rect();
+        Image source = curl.image();
+        GraphicsContext gc = curlCanvas.getGraphicsContext2D();
+        gc.clearRect(0, 0, curlCanvas.getWidth(), curlCanvas.getHeight());
+        if (source == null || rect.width() <= 0 || rect.height() <= 0) {
+            return;
+        }
+
+        boolean forward = curl.direction() == CurlDirection.NEXT;
+        double progress = easeInOutCubic(Math.max(0, Math.min(1, rawProgress)));
+        double creasePageX = forward
+                ? rect.x() + rect.width() * (1 - progress)
+                : rect.x() + rect.width() * progress;
+        double radius = Math.max(10, rect.width() * 0.16
+                * Math.sin(Math.PI * Math.min(1.0, progress * 1.08)));
+
+        // Soft shadow cast by the lifting page onto the revealed destination.
+        double shadowWidth = rect.width() * 0.30;
+        LinearGradient shadow;
+        if (forward) {
+            shadow = new LinearGradient(creasePageX, 0, creasePageX + shadowWidth, 0, false,
+                    CycleMethod.NO_CYCLE,
+                    new Stop(0, Color.rgb(0, 0, 0, 0.38)),
+                    new Stop(1, Color.rgb(0, 0, 0, 0)));
+            gc.setFill(shadow);
+            gc.fillRect(creasePageX, rect.y(), shadowWidth, rect.height());
+        } else {
+            shadow = new LinearGradient(creasePageX - shadowWidth, 0, creasePageX, 0, false,
+                    CycleMethod.NO_CYCLE,
+                    new Stop(0, Color.rgb(0, 0, 0, 0)),
+                    new Stop(1, Color.rgb(0, 0, 0, 0.38)));
+            gc.setFill(shadow);
+            gc.fillRect(creasePageX - shadowWidth, rect.y(), shadowWidth, rect.height());
+        }
+
+        // Draw the turning page strip by strip through the curl model.
+        double sourceWidth = source.getWidth();
+        double sourceHeight = source.getHeight();
+        double stripDestWidth = 3.0;
+        int strips = (int) Math.ceil(rect.width() / stripDestWidth);
+        double sourceStripWidth = sourceWidth / strips;
+
+        for (int i = 0; i < strips; i++) {
+            double pageX0 = rect.x() + i * stripDestWidth;
+            double pageX1 = Math.min(rect.x() + rect.width(), pageX0 + stripDestWidth);
+            double[] left = mapCurlX(pageX0, rect, forward, creasePageX, radius);
+            double[] right = mapCurlX(pageX1, rect, forward, creasePageX, radius);
+
+            double destX = Math.min(left[0], right[0]);
+            double destWidth = Math.abs(right[0] - left[0]);
+            if (destWidth < 0.3) {
+                continue;
+            }
+
+            double sourceX = (pageX0 - rect.x()) / rect.width() * sourceWidth;
+            gc.drawImage(source, sourceX, 0, sourceStripWidth, sourceHeight,
+                    destX, rect.y(), destWidth, rect.height());
+
+            // Curved-page shading: highlight on top of the curl, contact
+            // shadow near the crease, darkened back side once folded over.
+            double centerPageX = (pageX0 + pageX1) / 2;
+            double[] mid = mapCurlX(centerPageX, rect, forward, creasePageX, radius);
+            Color shade = null;
+            if (mid[1] > 0) {
+                shade = Color.rgb(18, 18, 24, 0.45);
+            } else if (mid[2] >= 0) {
+                double sine = Math.sin(mid[2]);
+                shade = sine > 0.55
+                        ? Color.rgb(255, 255, 255, 0.20 * (sine - 0.55) / 0.45)
+                        : Color.rgb(0, 0, 0, 0.20 * (1 - sine));
+            } else {
+                double distanceToCrease = forward
+                        ? creasePageX - centerPageX
+                        : centerPageX - creasePageX;
+                double alpha = 0.30 * Math.exp(-Math.max(0, distanceToCrease) / (rect.width() * 0.20));
+                if (alpha > 0.01) {
+                    shade = Color.rgb(0, 0, 0, alpha);
+                }
+            }
+            if (shade != null) {
+                gc.setFill(shade);
+                gc.fillRect(destX, rect.y(), destWidth, rect.height());
+            }
+        }
+    }
+
+    /**
+     * Maps an x position on the flat turning page to its curled screen x.
+     * Returns {screenX, isBackSide (1/0), wrapAngle or -1 when flat}.
+     * Backward turns are computed in mirrored coordinates so one model
+     * serves both directions.
+     */
+    private double[] mapCurlX(double pageX, PageRect rect, boolean forward, double creasePageX, double radius) {
+        double mirror = 2 * rect.x() + rect.width();
+        double s = forward ? pageX : mirror - pageX;
+        double creaseS = forward ? creasePageX : mirror - creasePageX;
+
+        double screenS;
+        double angle = -1;
+        boolean backSide = false;
+        double beyondCrease = s - creaseS;
+        if (beyondCrease <= 0) {
+            screenS = s;
+        } else if (beyondCrease <= Math.PI * radius) {
+            angle = beyondCrease / radius;
+            screenS = creaseS - radius * Math.sin(angle);
+            backSide = angle > Math.PI / 2;
+        } else {
+            angle = Math.PI;
+            screenS = creaseS - (beyondCrease - Math.PI * radius);
+            backSide = true;
+        }
+
+        double screenX = forward ? screenS : mirror - screenS;
+        return new double[]{screenX, backSide ? 1 : 0, angle};
+    }
+
+    private double easeInOutCubic(double t) {
+        return t < 0.5
+                ? 4 * t * t * t
+                : 1 - Math.pow(-2 * t + 2, 3) / 2;
     }
 
     // ------------------------------------------------------------------
@@ -484,6 +778,136 @@ public class ReaderView extends BorderPane {
     }
 
     // ------------------------------------------------------------------
+    // Bookmarks
+    // ------------------------------------------------------------------
+
+    private static final DateTimeFormatter BOOKMARK_DATE_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy");
+
+    /** Loads the open book's bookmarks from the API (background thread). */
+    private void fetchBookmarks() {
+        if (book == null) {
+            return;
+        }
+        long bookId = book.id();
+        Task<List<BookmarkInfo>> task = new Task<>() {
+            @Override
+            protected List<BookmarkInfo> call() throws Exception {
+                return apiClient.fetchBookmarks(bookId);
+            }
+        };
+
+        task.setOnSucceeded(event -> {
+            if (book == null || book.id() != bookId) {
+                return; // a different book was opened meanwhile
+            }
+            bookmarks.clear();
+            bookmarks.addAll(task.getValue());
+            renderBookmarkRows();
+            updateBookmarkToggle();
+        });
+        task.setOnFailed(event ->
+                setStatus("Could not load bookmarks: " + rootMessage(task.getException())));
+
+        new Thread(task, "bookflow-bookmark-loader").start();
+    }
+
+    /** Toggle button: adds a bookmark on the current page, or removes the existing one. */
+    private void toggleBookmarkForCurrentPage() {
+        if (book == null || document == null) {
+            bookmarkToggle.setSelected(false);
+            return;
+        }
+        long bookId = book.id();
+        int pageNumber = currentPage + 1;
+
+        if (bookmarkToggle.isSelected()) {
+            Task<BookmarkInfo> task = new Task<>() {
+                @Override
+                protected BookmarkInfo call() throws Exception {
+                    return apiClient.createBookmark(bookId, pageNumber);
+                }
+            };
+            task.setOnRunning(event -> bookmarkToggle.setDisable(true));
+            task.setOnSucceeded(event -> {
+                bookmarkToggle.setDisable(false);
+                bookmarks.add(task.getValue());
+                renderBookmarkRows();
+                updateBookmarkToggle();
+                setStatus("Bookmarked page " + pageNumber + ".");
+            });
+            task.setOnFailed(event -> {
+                bookmarkToggle.setDisable(false);
+                bookmarkToggle.setSelected(false);
+                setStatus("Could not bookmark page " + pageNumber + ": " + rootMessage(task.getException()));
+            });
+            new Thread(task, "bookflow-bookmark-create").start();
+        } else {
+            BookmarkInfo existing = bookmarks.stream()
+                    .filter(candidate -> candidate.pageNumber() == pageNumber)
+                    .findFirst()
+                    .orElse(null);
+            if (existing == null) {
+                updateBookmarkToggle();
+                return;
+            }
+            long bookmarkId = existing.id();
+            Task<Void> task = new Task<>() {
+                @Override
+                protected Void call() throws Exception {
+                    apiClient.deleteBookmark(bookId, bookmarkId);
+                    return null;
+                }
+            };
+            task.setOnRunning(event -> bookmarkToggle.setDisable(true));
+            task.setOnSucceeded(event -> {
+                bookmarkToggle.setDisable(false);
+                bookmarks.removeIf(candidate -> candidate.id() != null && candidate.id() == bookmarkId);
+                renderBookmarkRows();
+                updateBookmarkToggle();
+                setStatus("Removed bookmark on page " + pageNumber + ".");
+            });
+            task.setOnFailed(event -> {
+                bookmarkToggle.setDisable(false);
+                bookmarkToggle.setSelected(true);
+                setStatus("Could not remove bookmark on page " + pageNumber + ": "
+                        + rootMessage(task.getException()));
+            });
+            new Thread(task, "bookflow-bookmark-delete").start();
+        }
+    }
+
+    private boolean isBookmarked(int pageNumber) {
+        return bookmarks.stream().anyMatch(candidate -> candidate.pageNumber() == pageNumber);
+    }
+
+    private void updateBookmarkToggle() {
+        bookmarkToggle.setSelected(isBookmarked(currentPage + 1));
+    }
+
+    /** Rebuilds the bookmarks panel rows; the row for the visible page is highlighted. */
+    private void renderBookmarkRows() {
+        bookmarkRowsBox.getChildren().clear();
+        bookmarks.sort(Comparator.comparingInt(BookmarkInfo::pageNumber));
+
+        boolean empty = bookmarks.isEmpty();
+        bookmarksEmptyLabel.setVisible(empty);
+        bookmarksEmptyLabel.setManaged(empty);
+
+        for (BookmarkInfo bookmark : bookmarks) {
+            String date = bookmark.createdAt() == null
+                    ? "" : " · " + bookmark.createdAt().format(BOOKMARK_DATE_FORMAT);
+            Button row = new Button("Page " + bookmark.pageNumber() + date);
+            row.setMaxWidth(Double.MAX_VALUE);
+            row.getStyleClass().add("bookmark-row");
+            if (bookmark.pageNumber() == currentPage + 1) {
+                row.getStyleClass().add("selected");
+            }
+            row.setOnAction(event -> showPage(bookmark.pageNumber() - 1));
+            bookmarkRowsBox.getChildren().add(row);
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
 
@@ -553,6 +977,7 @@ public class ReaderView extends BorderPane {
         previousButton.setDisable(!hasDocument || currentPage <= 0);
         nextButton.setDisable(!hasDocument || currentPage + step() >= totalPages);
         pageField.setDisable(!hasDocument);
+        bookmarkToggle.setDisable(!hasDocument);
     }
 
     private String rootMessage(Throwable throwable) {

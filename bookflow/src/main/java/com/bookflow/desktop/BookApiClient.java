@@ -119,6 +119,58 @@ public class BookApiClient {
         return response.body();
     }
 
+    /** GET /api/books/{bookId}/bookmarks — the book's bookmarks in page order. */
+    public List<BookmarkInfo> fetchBookmarks(long bookId) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(
+                        URI.create(BASE_URL + "/" + bookId + "/bookmarks"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Accept", "application/json")
+                .GET()
+                .build();
+
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200) {
+            throw new IOException("Backend returned HTTP " + response.statusCode()
+                    + " while loading bookmarks.");
+        }
+        return mapper.readValue(response.body(), new TypeReference<List<BookmarkInfo>>() {
+        });
+    }
+
+    /** POST /api/books/{bookId}/bookmarks — bookmarks a 1-based page of the book. */
+    public BookmarkInfo createBookmark(long bookId, int pageNumber) throws IOException, InterruptedException {
+        String jsonBody = mapper.writeValueAsString(java.util.Map.of("pageNumber", pageNumber));
+
+        HttpRequest request = HttpRequest.newBuilder(
+                        URI.create(BASE_URL + "/" + bookId + "/bookmarks"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                .build();
+
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 201) {
+            throw new IOException("Bookmark failed (HTTP " + response.statusCode() + "): "
+                    + extractErrorMessage(response.body()));
+        }
+        return mapper.readValue(response.body(), BookmarkInfo.class);
+    }
+
+    /** DELETE /api/books/{bookId}/bookmarks/{bookmarkId} — removes one bookmark. */
+    public void deleteBookmark(long bookId, long bookmarkId) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(
+                        URI.create(BASE_URL + "/" + bookId + "/bookmarks/" + bookmarkId))
+                .timeout(Duration.ofSeconds(10))
+                .DELETE()
+                .build();
+
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 204) {
+            throw new IOException("Delete bookmark failed (HTTP " + response.statusCode() + "): "
+                    + extractErrorMessage(response.body()));
+        }
+    }
+
     /** Pulls the "message" field out of the backend's JSON error body, if present. */
     private String extractErrorMessage(String responseBody) {
         try {
