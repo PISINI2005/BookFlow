@@ -163,6 +163,65 @@
     -fx-border-width: 2;
 }
 
+.card-menu {
+    -fx-background-color: transparent;
+    -fx-text-fill: #9aa3ad;
+    -fx-font-size: 18px;
+    -fx-padding: 4;
+    -fx-background-radius: 6;
+    -fx-cursor: hand;
+    -fx-alignment: center;
+    -fx-max-width: 26;
+    -fx-max-height: 26;
+}
+
+.card-menu:hover {
+    -fx-background-color: #2e333c;
+    -fx-text-fill: #f5f6f8;
+}
+
+.card-menu:focused {
+    -fx-border-color: #f0a935;
+    -fx-border-radius: 6;
+    -fx-border-width: 1;
+}
+
+.card-menu:disabled {
+    -fx-opacity: 0.4;
+    -fx-cursor: default;
+}
+
+.card-favorite {
+    -fx-background-color: rgba(23, 25, 29, 0.55);
+    -fx-text-fill: #9aa3ad;
+    -fx-font-size: 16px;
+    -fx-padding: 2 6 2 6;
+    -fx-background-radius: 6;
+    -fx-cursor: hand;
+    -fx-alignment: center;
+    -fx-min-width: 28;
+    -fx-min-height: 28;
+}
+
+.card-favorite:hover {
+    -fx-text-fill: #f5f6f8;
+}
+
+.card-favorite:selected {
+    -fx-text-fill: #f0a935;
+}
+
+.card-favorite:focused {
+    -fx-border-color: #f0a935;
+    -fx-border-radius: 6;
+    -fx-border-width: 1;
+}
+
+.card-favorite:disabled {
+    -fx-opacity: 0.45;
+    -fx-cursor: default;
+}
+
 .book-cover {
     -fx-background-color: linear-gradient(to bottom right, #3a2f1c, #23272f);
     -fx-background-radius: 8;

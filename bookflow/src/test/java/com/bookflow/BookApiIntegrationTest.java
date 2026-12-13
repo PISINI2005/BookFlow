@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -41,6 +42,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:sqlite:./target/bookflow-test.db",
         "bookflow.storage.path=./target/test-pdfs",
+        "bookflow.covers.path=./target/test-covers",
         "spring.jpa.show-sql=false",
         "server.port=0"
 })
@@ -56,14 +58,22 @@ class BookApiIntegrationTest {
     @Value("${bookflow.storage.path}")
     private String storagePath;
 
+    @Value("${bookflow.covers.path}")
+    private String coversPath;
+
     private Path testPdfsDir;
+    private Path testCoversDir;
 
     @BeforeEach
     void cleanState() throws IOException {
         bookRepository.deleteAll();
-        testPdfsDir = Path.of(storagePath);
-        if (Files.isDirectory(testPdfsDir)) {
-            try (Stream<Path> files = Files.list(testPdfsDir)) {
+        testPdfsDir = cleanDirectory(Path.of(storagePath));
+        testCoversDir = cleanDirectory(Path.of(coversPath));
+    }
+
+    private Path cleanDirectory(Path directory) throws IOException {
+        if (Files.isDirectory(directory)) {
+            try (Stream<Path> files = Files.list(directory)) {
                 files.forEach(path -> {
                     try {
                         Files.deleteIfExists(path);
@@ -73,7 +83,8 @@ class BookApiIntegrationTest {
                 });
             }
         }
-        Files.createDirectories(testPdfsDir);
+        Files.createDirectories(directory);
+        return directory;
     }
 
     // ------------------------------------------------------------------
@@ -219,6 +230,44 @@ class BookApiIntegrationTest {
     }
 
     // ------------------------------------------------------------------
+    // Covers
+    // ------------------------------------------------------------------
+
+    @Test
+    void uploadGeneratesCoverAndServesPng() throws Exception {
+        long bookId = uploadAndGetId(createPdfBytes("Covered"), "covered.pdf");
+        var saved = bookRepository.findById(bookId).orElseThrow();
+        Path coverFile = testCoversDir.resolve(saved.getStoredFileName().replace(".pdf", ".png"));
+        assertThat(Files.isRegularFile(coverFile)).isTrue();
+        assertThat(coverFile.toAbsolutePath().getParent())
+                .isEqualTo(testCoversDir.toAbsolutePath());
+
+        MvcResult cover = mockMvc.perform(get("/api/books/{id}/cover", bookId))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andReturn();
+
+        byte[] png = cover.getResponse().getContentAsByteArray();
+        assertThat(png[0]).isEqualTo((byte) 0x89);
+        assertThat(png[1]).isEqualTo((byte) 'P');
+        assertThat(png[2]).isEqualTo((byte) 'N');
+        assertThat(png[3]).isEqualTo((byte) 'G');
+    }
+
+    @Test
+    void deleteBookRemovesCoverFile() throws Exception {
+        long bookId = uploadAndGetId(createPdfBytes("Soon Gone"), "soon-gone.pdf");
+        var saved = bookRepository.findById(bookId).orElseThrow();
+        Path coverFile = testCoversDir.resolve(saved.getStoredFileName().replace(".pdf", ".png"));
+        assertThat(Files.isRegularFile(coverFile)).isTrue();
+
+        mockMvc.perform(delete("/api/books/{id}", bookId))
+                .andExpect(status().isNoContent());
+
+        assertThat(Files.exists(coverFile)).isFalse();
+    }
+
+    // ------------------------------------------------------------------
     // Bookmarks
     // ------------------------------------------------------------------
 
@@ -287,6 +336,124 @@ class BookApiIntegrationTest {
 
         mockMvc.perform(get("/api/books/{id}/bookmarks", 999999L))
                 .andExpect(status().isNotFound());
+    }
+
+    // ------------------------------------------------------------------
+    // Favorites
+    // ------------------------------------------------------------------
+
+    @Test
+    void newBookIsNotFavoriteAndHasNeverBeenOpened() throws Exception {
+        long bookId = uploadAndGetId(createPdfBytes("Fresh"), "fresh.pdf");
+
+        mockMvc.perform(get("/api/books/{id}", bookId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorite").value(false))
+                .andExpect(jsonPath("$.lastOpenedAt").doesNotExist());
+
+        var saved = bookRepository.findById(bookId).orElseThrow();
+        assertThat(saved.isFavorite()).isFalse();
+        assertThat(saved.getLastOpenedAt()).isNull();
+    }
+
+    @Test
+    void toggleFavorite_persistsAndFlipsBothWays() throws Exception {
+        long bookId = uploadAndGetId(createPdfBytes("Star Me"), "star.pdf");
+
+        mockMvc.perform(patch("/api/books/{id}/favorite", bookId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorite").value(true));
+        assertThat(bookRepository.findById(bookId).orElseThrow().isFavorite()).isTrue();
+
+        // Toggle back off (unfavorite from library or Favorites view).
+        mockMvc.perform(patch("/api/books/{id}/favorite", bookId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorite").value(false));
+        assertThat(bookRepository.findById(bookId).orElseThrow().isFavorite()).isFalse();
+    }
+
+    @Test
+    void listFavorites_returnsOnlyFavoriteBooks() throws Exception {
+        long favId = uploadAndGetId(createPdfBytes("Pinned"), "pinned.pdf");
+        uploadAndGetId(createPdfBytes("Plain"), "plain.pdf");
+        mockMvc.perform(patch("/api/books/{id}/favorite", favId))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/books/favorites"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(favId))
+                .andExpect(jsonPath("$[0].title").value("Pinned"))
+                .andExpect(jsonPath("$[0].favorite").value(true));
+    }
+
+    @Test
+    void toggleFavoriteForUnknownBookReturns404() throws Exception {
+        mockMvc.perform(patch("/api/books/{id}/favorite", 999999L))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+    }
+
+    // ------------------------------------------------------------------
+    // Recent (last opened)
+    // ------------------------------------------------------------------
+
+    @Test
+    void markOpened_setsTimestampAndRecentListIsMostRecentFirst() throws Exception {
+        long olderId = uploadAndGetId(createPdfBytes("Older Open"), "older.pdf");
+        long newerId = uploadAndGetId(createPdfBytes("Newer Open"), "newer.pdf");
+        uploadAndGetId(createPdfBytes("Never Opened"), "never.pdf");
+
+        // Explicit timestamps keep the ordering assertion deterministic
+        // (two endpoint calls could land in the same stored millisecond).
+        var older = bookRepository.findById(olderId).orElseThrow();
+        older.setLastOpenedAt(java.time.LocalDateTime.of(2026, 1, 1, 10, 0));
+        bookRepository.save(older);
+        var newer = bookRepository.findById(newerId).orElseThrow();
+        newer.setLastOpenedAt(java.time.LocalDateTime.of(2026, 1, 2, 10, 0));
+        bookRepository.save(newer);
+
+        mockMvc.perform(get("/api/books/recent"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].id").value(newerId))
+                .andExpect(jsonPath("$[1].id").value(olderId));
+
+        // Opening the older book again moves it to the top of Recent.
+        mockMvc.perform(post("/api/books/{id}/opened", olderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastOpenedAt").isNotEmpty());
+        assertThat(bookRepository.findById(olderId).orElseThrow().getLastOpenedAt()).isNotNull();
+
+        mockMvc.perform(get("/api/books/recent"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(olderId));
+    }
+
+    @Test
+    void markOpenedForUnknownBookReturns404() throws Exception {
+        mockMvc.perform(post("/api/books/{id}/opened", 999999L))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+    }
+
+    @Test
+    void deletedBookDisappearsFromFavoritesAndRecent() throws Exception {
+        long bookId = uploadAndGetId(createPdfBytes("Short Lived"), "short-lived.pdf");
+        mockMvc.perform(patch("/api/books/{id}/favorite", bookId))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/books/{id}/opened", bookId))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/books/{id}", bookId))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/books/favorites"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        mockMvc.perform(get("/api/books/recent"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     // ------------------------------------------------------------------

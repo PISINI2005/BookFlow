@@ -23,6 +23,9 @@ public class BookFlowApplication {
     /** Where uploaded PDFs are stored: {@code <user-home>/.bookflow/pdfs}. */
     private static final Path PDF_DIR = DATA_DIR.resolve("pdfs");
 
+    /** Where generated cover thumbnails are stored: {@code <user-home>/.bookflow/covers}. */
+    private static final Path COVER_DIR = DATA_DIR.resolve("covers");
+
     public static void main(String[] args) throws IOException {
         // SQLite cannot create missing parent directories itself, so make
         // sure the per-user data directory and the PDF storage folder
@@ -30,6 +33,7 @@ public class BookFlowApplication {
         // These paths must match application.properties
         // (${user.home}/.bookflow/..., never project-relative paths).
         Files.createDirectories(PDF_DIR);
+        Files.createDirectories(COVER_DIR);
 
         SpringApplication.run(BookFlowApplication.class, args);
     }

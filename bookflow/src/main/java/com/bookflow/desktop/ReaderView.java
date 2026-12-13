@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -71,6 +72,13 @@ public class ReaderView extends BorderPane {
     private final BookApiClient apiClient;
     private final Runnable onBackToLibrary;
     private final ExecutorService renderExecutor;
+    /** Serializes progress saves so rapid page turns cannot land out of order. */
+    private final ExecutorService progressExecutor;
+    /** Notified (on the FX thread) with the backend-confirmed book after each saved progress update. */
+    private Consumer<BookInfo> onProgressUpdated;
+    /** Last (bookId, page) handed to the progress saver — avoids saving the same page twice (zoom re-renders). */
+    private Long lastSavedProgressBookId;
+    private int lastSavedProgressPage = -1;
 
     // Toolbar
     private final Label titleLabel = new Label();
@@ -135,6 +143,11 @@ public class ReaderView extends BorderPane {
             thread.setDaemon(true);
             return thread;
         });
+        this.progressExecutor = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "bookflow-progress-saver");
+            thread.setDaemon(true);
+            return thread;
+        });
 
         setTop(buildToolbar());
 
@@ -154,10 +167,21 @@ public class ReaderView extends BorderPane {
     // Public API used by LibraryView
     // ------------------------------------------------------------------
 
-    /** Opens a book: downloads it via the API and renders its first page(s). */
+    /** Registers who learns about backend-confirmed progress updates (the library list). */
+    public void setOnProgressUpdated(Consumer<BookInfo> handler) {
+        this.onProgressUpdated = handler;
+    }
+
+    /** Opens a book: downloads it via the API and renders its saved page (or the first page). */
     public void openBook(BookInfo bookToOpen) {
+        // Persist the outgoing book's current page before switching books.
+        if (this.book != null && document != null && totalPages > 0) {
+            saveReadingProgressAsync(currentPage + 1);
+        }
         finishCurlAnimation();
         this.book = bookToOpen;
+        lastSavedProgressBookId = null;
+        lastSavedProgressPage = -1;
         this.currentPage = 0;
         this.zoomFactor = 1.0;
         this.totalPages = 0;
@@ -202,8 +226,11 @@ public class ReaderView extends BorderPane {
             totalPages = loaded.pageCount();
             totalPagesLabel.setText("/ " + totalPages);
             setCenterMessage(null);
-            setStatus("Loaded " + totalPages + " page(s).");
-            showPage(0);
+            // Restore the saved page (clamped to this document), else page 1.
+            int restoreIndex = bookToOpen.restorePageIndex(totalPages);
+            setStatus("Loaded " + totalPages + " page(s)."
+                    + (restoreIndex > 0 ? " Picked up on page " + (restoreIndex + 1) + "." : ""));
+            showPage(restoreIndex);
             fetchBookmarks();
         });
         loadTask.setOnFailed(event -> {
@@ -223,6 +250,11 @@ public class ReaderView extends BorderPane {
 
     /** Closes the current PDF document. Called when returning to the library. */
     public void closeCurrentBook() {
+        // Final progress save on exit (async; skipped if this page was
+        // already saved when it was displayed). Runs before state clears.
+        if (book != null && document != null && totalPages > 0) {
+            saveReadingProgressAsync(currentPage + 1);
+        }
         finishCurlAnimation();
         loadSequence++;
         renderSequence++;
@@ -497,6 +529,9 @@ public class ReaderView extends BorderPane {
         updateNavButtons();
         updateBookmarkToggle();
         renderBookmarkRows();
+        // Persist where the reader landed (also covers the restored page
+        // on open). Async + de-duplicated, so zoom re-renders don't spam.
+        saveReadingProgressAsync(currentPage + 1);
         setStatus("Page " + (currentPage + 1) + " of " + totalPages
                 + (twoPageMode && currentPage + 1 < totalPages ? "–" + (currentPage + 2) : ""));
     }
@@ -775,6 +810,62 @@ public class ReaderView extends BorderPane {
             showPage(currentPage + step());
             event.consume();
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Reading progress (persisted via the API, always off the FX thread)
+    // ------------------------------------------------------------------
+
+    /**
+     * Saves the current page as the book's last-read page. Runs on a
+     * dedicated single-thread executor (never blocks rendering or the FX
+     * thread, and saves land in order). Saving the same page twice in a
+     * row is skipped; a failed save clears that guard so leaving the
+     * reader retries it. A save for a book deleted behind our back simply
+     * fails with 404 and is reported, never resurrecting the book.
+     */
+    private void saveReadingProgressAsync(int pageNumberOneBased) {
+        BookInfo currentBook = book;
+        if (currentBook == null || currentBook.id() == null
+                || pageNumberOneBased < 1
+                || (totalPages > 0 && pageNumberOneBased > totalPages)) {
+            return;
+        }
+        long bookId = currentBook.id();
+        if (pageNumberOneBased == lastSavedProgressPage
+                && Long.valueOf(bookId).equals(lastSavedProgressBookId)) {
+            return;
+        }
+        lastSavedProgressBookId = bookId;
+        lastSavedProgressPage = pageNumberOneBased;
+
+        Task<BookInfo> task = new Task<>() {
+            @Override
+            protected BookInfo call() throws Exception {
+                return apiClient.updateReadingProgress(bookId, pageNumberOneBased);
+            }
+        };
+
+        task.setOnSucceeded(event -> {
+            BookInfo updated = task.getValue();
+            if (updated != null && book != null && Long.valueOf(bookId).equals(book.id())) {
+                book = updated;
+            }
+            if (onProgressUpdated != null) {
+                onProgressUpdated.accept(updated);
+            }
+        });
+        task.setOnFailed(event -> {
+            if (pageNumberOneBased == lastSavedProgressPage
+                    && Long.valueOf(bookId).equals(lastSavedProgressBookId)) {
+                lastSavedProgressPage = -1;
+                lastSavedProgressBookId = null;
+            }
+            setStatus("Could not save reading progress on page " + pageNumberOneBased + ": "
+                    + rootMessage(task.getException()));
+        });
+
+        progressExecutor.submit(task);
     }
 
     // ------------------------------------------------------------------

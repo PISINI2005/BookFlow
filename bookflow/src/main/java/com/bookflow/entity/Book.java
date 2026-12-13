@@ -53,6 +53,38 @@ public class Book {
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    /**
+     * Whether the user has marked this book as a favorite. Persisted so it
+     * survives application restarts.
+     */
+    @Column(name = "is_favorite", nullable = false)
+    private boolean isFavorite;
+
+    /**
+     * Timestamp of when the book was last opened for reading. Null for books
+     * that have never been opened. Updated on every open.
+     */
+    @Column(name = "last_opened_at")
+    private LocalDateTime lastOpenedAt;
+
+    /**
+     * Last page the user was reading, 1-based. Null when the book has
+     * never been read (or progress was never saved). May hold stale
+     * values (e.g. beyond the current page count) if the stored PDF was
+     * replaced since — always read it through
+     * {@link #normalizedLastReadPage()} / {@link #restorePageNumber()}.
+     */
+    @Column(name = "last_read_page")
+    private Integer lastReadPage;
+
+    /**
+     * When {@link #lastReadPage} was last saved. Null until progress is
+     * first saved. Drives the "Continue Reading" ordering (most recently
+     * read first); falls back to {@link #lastOpenedAt} when null.
+     */
+    @Column(name = "last_read_at")
+    private LocalDateTime lastReadAt;
+
     /** Bookmarks pointing at this book; removed automatically with the book. */
     @OneToMany(mappedBy = "book", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Bookmark> bookmarks = new ArrayList<>();
@@ -125,5 +157,69 @@ public class Book {
 
     public void setBookmarks(List<Bookmark> bookmarks) {
         this.bookmarks = bookmarks;
+    }
+
+    public boolean isFavorite() {
+        return isFavorite;
+    }
+
+    public void setIsFavorite(boolean isFavorite) {
+        this.isFavorite = isFavorite;
+    }
+
+    public LocalDateTime getLastOpenedAt() {
+        return lastOpenedAt;
+    }
+
+    public void setLastOpenedAt(LocalDateTime lastOpenedAt) {
+        this.lastOpenedAt = lastOpenedAt;
+    }
+
+    public Integer getLastReadPage() {
+        return lastReadPage;
+    }
+
+    public void setLastReadPage(Integer lastReadPage) {
+        this.lastReadPage = lastReadPage;
+    }
+
+    public LocalDateTime getLastReadAt() {
+        return lastReadAt;
+    }
+
+    public void setLastReadAt(LocalDateTime lastReadAt) {
+        this.lastReadAt = lastReadAt;
+    }
+
+    /**
+     * The saved page made safe to use: null when nothing was ever saved
+     * (or the stored value is not a usable page number), otherwise
+     * clamped into {@code 1..pageCount}.
+     */
+    public Integer normalizedLastReadPage() {
+        if (lastReadPage == null || lastReadPage < 1 || pageCount <= 0) {
+            return null;
+        }
+        return Math.min(lastReadPage, pageCount);
+    }
+
+    /** 1-based page to reopen at: the normalized saved page, or 1 when none/invalid. */
+    public int restorePageNumber() {
+        Integer normalized = normalizedLastReadPage();
+        return normalized == null ? 1 : normalized;
+    }
+
+    /** Reading progress in {@code 0..1}: 0 when never started, 1 once the last page is reached. */
+    public double readingProgress() {
+        Integer normalized = normalizedLastReadPage();
+        if (normalized == null) {
+            return 0.0;
+        }
+        return (double) normalized / pageCount;
+    }
+
+    /** True once a saved page reaches the end of the book. */
+    public boolean isCompleted() {
+        return readingProgress() >= 1.0;
     }
 }

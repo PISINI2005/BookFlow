@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.NoSuchElementException;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -20,16 +22,23 @@ import org.springframework.stereotype.Service;
 @Service
 public class LocalFileStorage {
 
+    private static final Logger log = LoggerFactory.getLogger(LocalFileStorage.class);
+
     private final Path rootLocation;
+    private final Path coversLocation;
 
     public LocalFileStorage(
-            @Value("${bookflow.storage.path:${user.home}/.bookflow/pdfs}") String storagePath) {
+            @Value("${bookflow.storage.path:${user.home}/.bookflow/pdfs}") String storagePath,
+            @Value("${bookflow.covers.path:${user.home}/.bookflow/covers}") String coversPath) {
         this.rootLocation = Paths.get(storagePath).toAbsolutePath().normalize();
+        this.coversLocation = Paths.get(coversPath).toAbsolutePath().normalize();
         try {
             Files.createDirectories(rootLocation);
+            Files.createDirectories(coversLocation);
         } catch (IOException ex) {
-            throw new IllegalStateException("Could not create PDF storage directory: " + rootLocation, ex);
+            throw new IllegalStateException("Could not create BookFlow storage directories: " + rootLocation, ex);
         }
+        log.info("PDF storage directory: {} | Covers directory: {}", rootLocation, coversLocation);
     }
 
     /**
@@ -65,17 +74,57 @@ public class LocalFileStorage {
         return Files.deleteIfExists(resolve(storedFileName));
     }
 
+    /** Cover file name for a book, derived from its stored PDF name (uuid.pdf → uuid.png). */
+    public String coverFileNameFor(String storedFileName) {
+        if (storedFileName.toLowerCase().endsWith(".pdf")) {
+            return storedFileName.substring(0, storedFileName.length() - ".pdf".length()) + ".png";
+        }
+        return storedFileName + ".png";
+    }
+
+    /** Absolute path a cover file is (or would be) stored at — used for logging. */
+    public Path coverPathFor(String coverFileName) {
+        return resolveIn(coversLocation, coverFileName);
+    }
+
+    /** Writes a generated cover thumbnail (PNG bytes) into the covers folder. */
+    public void storeCover(String coverFileName, byte[] pngBytes) throws IOException {
+        Files.write(resolveIn(coversLocation, coverFileName), pngBytes);
+    }
+
+    /**
+     * Returns the path of a previously stored cover thumbnail.
+     *
+     * @throws NoSuchElementException if the cover does not exist on disk
+     */
+    public Path loadCover(String coverFileName) {
+        Path path = resolveIn(coversLocation, coverFileName);
+        if (!Files.isRegularFile(path)) {
+            throw new NoSuchElementException("Stored cover file not found.");
+        }
+        return path;
+    }
+
+    /** Deletes a stored cover thumbnail if present. */
+    public boolean deleteCover(String coverFileName) throws IOException {
+        return Files.deleteIfExists(resolveIn(coversLocation, coverFileName));
+    }
+
     /**
      * Resolves a stored file name inside the storage root and rejects any
      * name that would escape it (path traversal protection).
      */
     private Path resolve(String storedFileName) {
-        if (storedFileName == null || storedFileName.isBlank()
-                || storedFileName.contains("/") || storedFileName.contains("\\")) {
+        return resolveIn(rootLocation, storedFileName);
+    }
+
+    private Path resolveIn(Path root, String fileName) {
+        if (fileName == null || fileName.isBlank()
+                || fileName.contains("/") || fileName.contains("\\")) {
             throw new IllegalArgumentException("Invalid stored file name.");
         }
-        Path resolved = rootLocation.resolve(storedFileName).normalize();
-        if (!resolved.startsWith(rootLocation)) {
+        Path resolved = root.resolve(fileName).normalize();
+        if (!resolved.startsWith(root)) {
             throw new IllegalArgumentException("Invalid stored file name.");
         }
         return resolved;
